@@ -2,6 +2,11 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
+## v4.12.0 - 2026-11-16
+
+### Changed
+- Het taakcentrum (het tabje Bezig) toont nu de nulmeting (een mislukt model markeert alleen zijn eigen taak), een rescan met totaal en het klaarzetten van vertalingen en de nachtelijke vertaalronde.
+
 ## 4.10.0 - 2026-10-19
 
 - Fix: de vertaalstatus telt een kolom alleen nog als "ontbreekt" wanneer de bron echt vertaalbare tekst bevat. Een leeg rich-text-document (`{type: doc, content: [{type: paragraph}]}`), een blok met alleen id's (`faqs: [1, 2]`), een getal of alleen negeerbare sleutels telt niet meer mee. Zulke kolommen bleven na een geslaagde vertaalronde (nul strings, doel leeg) voor altijd op "Ontbreekt" staan: op rechargehamster.com ging het om ruim 800 Deense productrijen met een lege `description` of `customBlocks`. Na het bijwerken eenmalig `php artisan dashed:translation-states:rescan` draaien. De regel voor negeerbare sleutels staat nu in `IgnorableKeys`, gedeeld door de extractie en de compleetheidstoets.

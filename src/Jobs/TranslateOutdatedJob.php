@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashed\DashedTranslations\Jobs;
 
+use Dashed\DashedCore\Models\BackgroundTask;
 use Dashed\DashedTranslations\Classes\Translatables\TranslationStarter;
 use Dashed\DashedTranslations\Classes\Translatables\TranslationStateUpdater;
 use Dashed\DashedTranslations\Models\AutomatedTranslationProgress;
@@ -12,6 +13,8 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Zet voor elk item dat vertaling nodig heeft één translateModel()-aanroep
@@ -39,11 +42,28 @@ class TranslateOutdatedJob implements ShouldQueue
         public bool $includeManual = false,
         public ?int $limit = null,
         public ?array $stateIds = null,
+        public ?int $userId = null,
     ) {
+        $this->taskKey = (string) Str::uuid();
     }
+
+    public const TASK_TYPE = 'translations-queue';
+
+    /**
+     * Vindt de taak terug in failed(), dat op een verse kopie van de job
+     * draait. Een job die van voor deze eigenschap in de wachtrij stond,
+     * krijgt er in handle() alsnog een.
+     */
+    public ?string $taskKey = null;
 
     public function handle(): void
     {
+        // Het klaarzetten zelf als taak in het takenicoon van dashed-core; het
+        // vertalen daarna toont TranslationTaskMirror als "Vertalen". Zonder
+        // deze taak was een vastgelopen job (timeout 600, tries 1) nergens te
+        // zien. Al vóór de query, zodat ook een fout daarin bij de taak landt.
+        $task = $this->beginTask();
+
         $from = TranslationStateUpdater::fromLocale();
         $statuses = [TranslationState::STATUS_MISSING, TranslationState::STATUS_OUTDATED];
 
@@ -84,7 +104,16 @@ class TranslateOutdatedJob implements ShouldQueue
             $perModel[$key]['locales'][] = $state->to_locale;
         }
 
+        $task?->progress(0, count($perModel) ?: null);
+        $klaargezet = 0;
+        $verwerkt = 0;
+
         foreach ($perModel as $item) {
+            // In porties van tien naar de taak, niet per item.
+            if (++$verwerkt % 10 === 0) {
+                $task?->progress($verwerkt);
+            }
+
             $model = $item['state']->model;
 
             if (! $model) {
@@ -106,6 +135,60 @@ class TranslateOutdatedJob implements ShouldQueue
             // customBlocks weg, en laat geregistreerde kinderen als
             // Form->fields onvertaald. Zie TranslationStarter.
             TranslationStarter::start($model, $from, array_values(array_unique($item['locales'])));
+            $klaargezet++;
         }
+
+        $task?->finish(__(':aantal items klaargezet voor vertaling, :overgeslagen overgeslagen.', [
+            'aantal' => $klaargezet,
+            'overgeslagen' => count($perModel) - $klaargezet,
+        ]));
+    }
+
+    /**
+     * Na de enige poging (tries 1), ook bij een time-out.
+     */
+    public function failed(Throwable $e): void
+    {
+        if ($this->taskKey === null || ! class_exists(BackgroundTask::class)) {
+            return;
+        }
+
+        rescue(fn () => BackgroundTask::query()
+            ->where('subject_type', self::TASK_TYPE)
+            ->where('subject_id', $this->taskKey)
+            ->active()
+            ->first()
+            ?->fail($e), report: false);
+    }
+
+    /**
+     * Achter class_exists, want een oudere dashed-core kent BackgroundTask
+     * nog niet. Een knop in het scherm geeft de beheerder mee, de nachtelijke
+     * ronde niet. Zonder eigen melding: de knop meldt zelf dat het loopt, en
+     * de vertalingen zelf volgen pas daarna.
+     */
+    protected function beginTask(): ?BackgroundTask
+    {
+        if (! class_exists(BackgroundTask::class)) {
+            return null;
+        }
+
+        $this->taskKey ??= (string) Str::uuid();
+
+        return rescue(function () {
+            $task = BackgroundTask::begin(
+                self::TASK_TYPE,
+                $this->userId !== null ? __('Vertalingen klaarzetten') : __('Nachtelijke vertaalronde klaarzetten'),
+                null,
+                $this->userId,
+                notify: false,
+            );
+
+            if ($task->exists) {
+                $task->update(['subject_type' => self::TASK_TYPE, 'subject_id' => $this->taskKey]);
+            }
+
+            return $task;
+        }, null, report: false);
     }
 }

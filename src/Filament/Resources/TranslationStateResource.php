@@ -272,6 +272,7 @@ class TranslationStateResource extends Resource
                             (bool) ($data['include_manual'] ?? false),
                             null,
                             $records->pluck('id')->map(fn ($id) => (int) $id)->all(),
+                            auth()->id(),
                         );
 
                         Notification::make()->title(__('Vertalingen gestart, dit kan even duren.'))->warning()->send();
@@ -351,7 +352,7 @@ class TranslationStateResource extends Resource
                 // druk op de knop of de volgende nacht.
                 $limit = max(1, (int) Customsetting::get('auto_translate_max_per_run', null, '200'));
 
-                TranslateOutdatedJob::dispatch($data['to_locales'], $includeManual, $limit);
+                TranslateOutdatedJob::dispatch($data['to_locales'], $includeManual, $limit, userId: auth()->id());
 
                 Notification::make()->title(__('Vertalingen gestart, dit kan even duren.'))->warning()->send();
             });
