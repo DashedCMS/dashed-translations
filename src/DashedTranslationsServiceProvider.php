@@ -8,7 +8,9 @@ use Dashed\DashedTranslations\Commands\RescanTranslationStates;
 use Dashed\DashedTranslations\Commands\TranslateOutdated;
 use Dashed\DashedTranslations\Filament\Pages\Settings\TranslationsSettingsPage;
 use Dashed\DashedTranslations\Filament\Resources\AutomatedTranslationProgressResource\Pages\Widgets\AutomatedTranslationStats;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -31,6 +33,7 @@ class DashedTranslationsServiceProvider extends PackageServiceProvider
 
         $package
             ->name('dashed-translations')
+            ->hasConfigFile()
             ->hasTranslations()
             ->hasCommands([
                 RemoveUnusedTranslations::class,
@@ -65,6 +68,22 @@ class DashedTranslationsServiceProvider extends PackageServiceProvider
                 ->everyMinute()
                 ->name('dashed:translations-task-mirror');
         });
+
+        // DeepL begrenzen we zelf: wat boven de grens komt gaat terug in de wachtrij (ThrottleDeepl).
+        RateLimiter::for(\Dashed\DashedTranslations\Jobs\Middleware\ThrottleDeepl::LIMITER, function () {
+            $perMinute = (int) config('dashed-translations.deepl.per_minute', 60);
+
+            return $perMinute > 0
+                ? Limit::perMinute($perMinute)->by(\Dashed\DashedTranslations\Jobs\Middleware\ThrottleDeepl::LIMITER)
+                : Limit::none();
+        });
+
+        if (class_exists(\Dashed\DashedCore\Classes\SystemHealth::class)) {
+            \Dashed\DashedCore\Classes\SystemHealth::extend(
+                fn (): array => \Dashed\DashedTranslations\Classes\TranslationQueueHealth::items(),
+                'dashed-translations-queue',
+            );
+        }
 
         self::registreerVertaalbaren();
 

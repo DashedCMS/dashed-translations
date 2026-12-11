@@ -4,8 +4,11 @@ namespace Dashed\DashedTranslations\Jobs;
 
 use Dashed\DashedCore\Jobs\Concerns\HandlesQueueFailures;
 use Dashed\DashedTranslations\Classes\AutomatedTranslation;
+use Dashed\DashedTranslations\Jobs\Middleware\ThrottleDeepl;
 use Dashed\DashedTranslations\Models\AutomatedTranslationString;
 use Illuminate\Bus\Queueable;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -61,28 +64,61 @@ class TranslateString implements ShouldQueue, ShouldBeUnique
     {
         $this->automatedTranslationString = $automatedTranslationString;
 
-        // Een project met veel vertaalwerk zet deze jobs op een eigen wachtrij, zodat ze mail en checkout op `default`
-        // niet ophouden. Zonder instelling blijft het de standaardwachtrij.
+        // Eigen wachtrij, zodat DeepL-werk (en zijn rate limit) mail, checkout en feeds op `default` niet ophoudt.
+        // Leeg of null in de config is de standaardwachtrij: de terugval voor een project zonder worker hiervoor.
         if ($queue = config('dashed-translations.queue')) {
             $this->onQueue($queue);
         }
     }
 
-    //    public function middleware(): array
-    //    {
-    //        $key = sprintf(
-    //            'translate:%s:%s:%s',
-    //            $this->automatedTranslationString->from_locale,
-    //            $this->automatedTranslationString->to_locale,
-    //            md5($this->automatedTranslationString->from_string) // kort & stabiel
-    //        );
-    //
-    //        return [
-    //            (new WithoutOverlapping($key))
-    //                ->expireAfter(600)     // failsafe lock expiry (seconden)
-    //                ->dontRelease(),       // niet direct terug in de queue duwen
-    //        ];
-    //    }
+    /**
+     * Wachten op de limiter of de stroomonderbreker telt niet als poging: een achterstand van duizenden jobs
+     * zou anders na tien rondes allemaal op "mislukt" staan. Met `retryUntil` telt alleen de tijd.
+     */
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addHours(max(1, (int) config('dashed-translations.deepl.retry_hours', 48)));
+    }
+
+    public function middleware(): array
+    {
+        return [new ThrottleDeepl()];
+    }
+
+    /**
+     * Zet deze job terug in de wachtrij, na `$seconds` plus een kleine willekeurige spreiding.
+     *
+     * Een job met `retryUntil` in zijn payload gaat met release() terug en behoudt zijn unieke slot. Een job
+     * die vóór deze versie is gedispatcht heeft die niet (alleen `tries`: tien) en zou na tien rondes langs
+     * de limiter als mislukt eindigen, dus die krijgt een verse kopie op de ingestelde wachtrij.
+     */
+    public function holdBack(int $seconds): void
+    {
+        $seconds = max(1, $seconds) + random_int(0, max(0, (int) config('dashed-translations.deepl.release_spread_seconds', 60)));
+
+        if ($this->job && ! $this->job->hasFailed() && ! $this->job->isDeleted() && $this->job->retryUntil()) {
+            $this->release($seconds);
+
+            return;
+        }
+
+        $this->requeue($seconds);
+    }
+
+    /**
+     * Een nieuwe job in plaats van een bestaande: ShouldBeUnique laat een dispatch binnen de draaiende job niet
+     * toe, want die houdt zijn eigen slot nog vast. Dat slot gaat dus eerst los. Daardoor valt het slot van de
+     * kopie na afloop van deze job ook weg; een dubbele dispatch is dan mogelijk, maar handle() slaat een
+     * reeds vertaalde string over.
+     */
+    protected function requeue(int $seconds): void
+    {
+        (new UniqueLock(app(CacheRepository::class)))->release($this);
+
+        static::dispatch($this->automatedTranslationString)->delay(now()->addSeconds($seconds));
+
+        $this->job?->delete();
+    }
 
     /**
      * Execute the job.
@@ -116,8 +152,10 @@ class TranslateString implements ShouldQueue, ShouldBeUnique
                 $automatedTranslationProgress->error = 'Opnieuw proberen i.v.m. rate limiting';
                 $automatedTranslationProgress->save();
             }
-            TranslateString::dispatch($this->automatedTranslationString)
-                ->delay(now()->addMinutes(2));
+
+            // Eén keer dichtzetten voor alle jobs, niet elke job apart twee minuten laten wachten.
+            ThrottleDeepl::trip();
+            $this->holdBack(ThrottleDeepl::breakerSecondsLeft() ?: 120);
         } else {
             foreach ($this->automatedTranslationString->progress as $automatedTranslationProgress) {
                 $automatedTranslationProgress->status = 'error';

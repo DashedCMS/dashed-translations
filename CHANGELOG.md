@@ -2,6 +2,20 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
+## Unreleased
+
+### Added
+- Configbestand `config/dashed-translations.php`: `queue` (standaard `translations`, env `DASHED_TRANSLATIONS_QUEUE`, leeg of null is `default`) en `deepl.*` (aantal per minuut, stroomonderbreker, spreiding, tijdvenster).
+- `ThrottleDeepl` als job-middleware op `TranslateString`: limiter `deepl` (standaard 60 per minuut) en een stroomonderbreker die na "Too many requests" alle jobs een minuut laat wachten. Een tegengehouden job gaat terug in de wachtrij zonder poging en zonder foutstatus op de voortgangsrij.
+- Systeemstatus-controle `TranslationQueueHealth`: waarschuwt als er vertaalzinnen wachten en er geen worker op de vertaalwachtrij draait.
+
+### Changed
+- **Let op:** de standaardwachtrij van `TranslateString` is nu `translations`. Een project heeft daar een worker voor nodig (zie docs/claude/vertaalqueue.md in de root), of zet `DASHED_TRANSLATIONS_QUEUE` leeg.
+- `TranslateString` heeft `retryUntil()` (48 uur) in plaats van alleen tien pogingen, zodat wachten op de limiter geen pogingen kost.
+
+### Fixed
+- Bij "Too many requests" werd de job opnieuw gedispatcht vanuit zijn eigen `handle()`. Door `ShouldBeUnique` hield de draaiende job dan nog zijn slot vast, dus de nieuwe dispatch werd stilzwijgend weggegooid en bleef de voortgangsrij op "retrying" staan. Nu gaat de job met `release()` terug, of (jobs van vóór deze versie) als verse kopie op de eigen wachtrij.
+
 ## v4.13.2 - 2026-12-11
 
 ### Added
