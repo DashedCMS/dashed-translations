@@ -2,7 +2,7 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
-## Unreleased
+## v4.14.0 - 2026-12-11
 
 ### Added
 - Configbestand `config/dashed-translations.php`: `queue` (standaard `translations`, env `DASHED_TRANSLATIONS_QUEUE`, leeg of null is `default`) en `deepl.*` (aantal per minuut, stroomonderbreker, spreiding, tijdvenster).
