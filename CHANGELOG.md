@@ -2,6 +2,11 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
+## v4.13.0 - 2026-12-11
+
+### Changed
+- DeepL-instellingen en de nachtelijke vertaalronde per site.
+
 ## v4.12.0 - 2026-11-16
 
 ### Changed
