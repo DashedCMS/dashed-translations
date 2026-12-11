@@ -122,7 +122,10 @@ class StartTranslationOfModel implements ShouldQueue
             : (array) cms()->builder('ignorableColumnsForTranslations');
 
         foreach ($model->translatable as $column) {
-            if ((! method_exists($model, $column) || in_array($column, $overwriteColumns))) {
+            // Elke kolom in $translatable is een echte kolom. Een methode met dezelfde naam (MenuItem::name()
+            // geeft de weergavenaam) mag hem niet overslaan: de naam van menu-items is daardoor nooit
+            // vertaald, alleen de url.
+            if (in_array($column, (array) $model->translatable, true) || in_array($column, $overwriteColumns)) {
                 if (in_array($column, $ignorableColumns)) {
                     foreach ($toLocales as $locale) {
                         $model->setTranslation($column, $locale, $this->model->getTranslation($column, $fromLocale));

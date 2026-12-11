@@ -2,6 +2,11 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
+## v4.13.1 - 2026-12-11
+
+### Fixed
+- De vertaler sloeg een vertaalbare kolom over als het model een methode met dezelfde naam heeft. Daardoor werd de naam van menu-items (`MenuItem::name()`) nooit vertaald, alleen de url. Nu telt elke kolom in `$translatable`.
+
 ## v4.13.0 - 2026-12-11
 
 ### Changed
