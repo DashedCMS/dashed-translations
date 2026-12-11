@@ -3,6 +3,7 @@
 namespace Dashed\DashedTranslations\Classes;
 
 use ChrisKonnertz\DeepLy\DeepLy;
+use Dashed\DashedCore\Classes\Sites;
 use Dashed\DashedCore\Models\Customsetting;
 use Dashed\DashedTranslations\Jobs\ExtractStringsToTranslate;
 use Dashed\DashedTranslations\Jobs\StartTranslationOfModel;
@@ -13,33 +14,81 @@ class AutomatedTranslation
 {
     public const MAX_REQUEST_BYTES = 51200; // 50 KB veilig onder DeepL's per-request grens
 
-    public static function automatedTranslationsEnabled()
+    public static function automatedTranslationsEnabled(?string $siteId = null)
     {
-        return ! is_null(self::getProvider());
+        return ! is_null(self::getProvider($siteId));
     }
 
-    public static function getProvider(): ?array
+    /**
+     * De vertaalprovider van een site. Zonder site: de actieve site, en als
+     * die geen provider heeft de eerste site die er wel een heeft (inhoud
+     * zoals een e-mailsjabloon hoort niet bij een site, en een knop moet er
+     * dan niet verdwijnen omdat de verkeerde site actief is).
+     */
+    public static function getProvider(?string $siteId = null): ?array
+    {
+        if ($siteId !== null) {
+            return self::providerForSite($siteId);
+        }
+
+        $provider = self::providerForSite(null);
+
+        if ($provider) {
+            return $provider;
+        }
+
+        foreach (Sites::getSites() as $site) {
+            if ($provider = self::providerForSite((string) $site['id'])) {
+                return $provider;
+            }
+        }
+
+        return null;
+    }
+
+    protected static function providerForSite(?string $siteId): ?array
     {
         // disableCache: voorkomt dat een long-running queue worker een verouderde
         // sleutel uit zijn process-local runtimeContextCache blijft gebruiken
         // nadat de admin de DeepL-key heeft geroteerd in een ander proces.
-        $apiKey = Customsetting::get('deepl_api_key', null, null, null, 'default', true);
-        $plan = Customsetting::get('deepl_plan', null, 'free', null, 'default', true);
+        $apiKey = Customsetting::get('deepl_api_key', $siteId, null, null, 'default', true);
+        $plan = Customsetting::get('deepl_plan', $siteId, 'free', null, 'default', true);
 
-        if (Customsetting::get('deepl_translations_enabled') && $apiKey) {
+        if (Customsetting::get('deepl_translations_enabled', $siteId, null, null, 'default', true) && $apiKey) {
             return [
                 'provider' => 'deepl',
                 'api_key' => $apiKey,
                 'plan' => in_array($plan, ['free', 'pro'], true) ? $plan : 'free',
+                'site_id' => $siteId,
             ];
         }
 
         return null;
     }
 
-    public static function translate(string $text, string $targetLanguage, string $sourceLanguage): string
+    /**
+     * De site van een model (kolom site_id, of de eerste van site_ids), of
+     * null als het model niet aan een site hangt.
+     */
+    public static function siteIdForModel(?Model $model): ?string
     {
-        $provider = self::getProvider();
+        if (! $model) {
+            return null;
+        }
+
+        $siteId = $model->getAttribute('site_id');
+
+        if (blank($siteId)) {
+            $siteIds = $model->getAttribute('site_ids');
+            $siteId = is_array($siteIds) ? (reset($siteIds) ?: null) : null;
+        }
+
+        return blank($siteId) ? null : (string) $siteId;
+    }
+
+    public static function translate(string $text, string $targetLanguage, string $sourceLanguage, ?string $siteId = null): string
+    {
+        $provider = self::getProvider($siteId);
 
         if (! $provider) {
             throw new \Exception('No translation provider enabled');

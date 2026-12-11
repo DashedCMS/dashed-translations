@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashed\DashedTranslations\Jobs;
 
 use Dashed\DashedCore\Models\BackgroundTask;
+use Dashed\DashedTranslations\Classes\AutomatedTranslation;
 use Dashed\DashedTranslations\Classes\Translatables\TranslationStarter;
 use Dashed\DashedTranslations\Classes\Translatables\TranslationStateUpdater;
 use Dashed\DashedTranslations\Models\AutomatedTranslationProgress;
@@ -43,6 +44,8 @@ class TranslateOutdatedJob implements ShouldQueue
         public ?int $limit = null,
         public ?array $stateIds = null,
         public ?int $userId = null,
+        public ?string $siteId = null,
+        public bool $includeSiteless = true,
     ) {
         $this->taskKey = (string) Str::uuid();
     }
@@ -55,6 +58,23 @@ class TranslateOutdatedJob implements ShouldQueue
      * krijgt er in handle() alsnog een.
      */
     public ?string $taskKey = null;
+
+    /**
+     * De nachtelijke ronde loopt per site met de sleutel en het plafond van
+     * die site. Inhoud die aan een andere site hangt is dan van die andere
+     * ronde; inhoud zonder site doet precies één ronde mee (includeSiteless).
+     * Zonder siteId (het scherm, de knop) geldt alles.
+     */
+    protected function belongsToThisRound(TranslationState $state): bool
+    {
+        if ($this->siteId === null) {
+            return true;
+        }
+
+        $modelSite = AutomatedTranslation::siteIdForModel($state->model);
+
+        return $modelSite === null ? $this->includeSiteless : $modelSite === $this->siteId;
+    }
 
     public function handle(): void
     {
@@ -94,6 +114,10 @@ class TranslateOutdatedJob implements ShouldQueue
             $key = $state->model_type . '|' . $state->model_id;
 
             if (! isset($perModel[$key])) {
+                if (! $this->belongsToThisRound($state)) {
+                    continue;
+                }
+
                 if ($this->limit !== null && count($perModel) >= $this->limit) {
                     continue;
                 }

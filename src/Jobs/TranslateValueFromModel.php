@@ -195,6 +195,6 @@ class TranslateValueFromModel implements ShouldQueue
 
         sleep(5);
 
-        return AutomatedTranslation::translate($value, $this->toLanguage, $this->fromLanguage);
+        return AutomatedTranslation::translate($value, $this->toLanguage, $this->fromLanguage, AutomatedTranslation::siteIdForModel($this->model));
     }
 }
