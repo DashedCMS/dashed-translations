@@ -60,6 +60,12 @@ class TranslateString implements ShouldQueue, ShouldBeUnique
     public function __construct(AutomatedTranslationString $automatedTranslationString)
     {
         $this->automatedTranslationString = $automatedTranslationString;
+
+        // Een project met veel vertaalwerk zet deze jobs op een eigen wachtrij, zodat ze mail en checkout op `default`
+        // niet ophouden. Zonder instelling blijft het de standaardwachtrij.
+        if ($queue = config('dashed-translations.queue')) {
+            $this->onQueue($queue);
+        }
     }
 
     //    public function middleware(): array

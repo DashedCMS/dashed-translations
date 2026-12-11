@@ -2,6 +2,11 @@
 
 All notable changes to `dashed-translations` will be documented in this file.
 
+## v4.13.2 - 2026-12-11
+
+### Added
+- `TranslateString` leest de wachtrijnaam uit `config('dashed-translations.queue')`. Een project met duizenden vertaalstrings zet ze zo op een eigen wachtrij, zodat ze mail en checkout niet ophouden (Lovora: 15.000 jobs op `default`, 11-12-2026). Zonder instelling verandert er niets.
+
 ## v4.13.1 - 2026-12-11
 
 ### Fixed
